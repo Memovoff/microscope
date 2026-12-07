@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>МИКРО — виртуальный микроскоп</title>
+    <meta
+      name="description"
+      content="Интерактивная оптическая скамья и живая капля: настройте микроскоп и посмотрите на простейших через физически рассчитанную оптику."
+    />
+    <meta property="og:title" content="МИКРО — виртуальный микроскоп" />
+    <meta
+      property="og:description"
+      content="Соберите микроскоп, настройте объектив и диафрагму, посмотрите на живую каплю в светлом поле, тёмном поле, фазовом контрасте и флуоресценции."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="theme-color" content="#05080c" />
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <div id="app" data-view="bench">
+      <canvas id="scene" aria-label="Оптическая скамья микроскопа"></canvas>
+      <div id="bench-labels" class="bench-labels"></div>
+      <div class="screen-vignette" aria-hidden="true"></div>
+
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true"><span></span></div>
+          <div class="brand-text">
+            <h1>МИКРО</h1>
+            <p>виртуальная оптическая скамья</p>
+          </div>
+        </div>
+
+        <nav class="viewswitch" aria-label="Вид">
+          <button id="tab-bench" class="is-active" type="button">Скамья</button>
+          <button id="tab-eye" type="button">Окуляр</button>
+        </nav>
+
+        <div class="top-actions">
+          <span class="live"><i id="live-dot"></i>КАПЛЯ ЖИВАЯ</span>
+          <button id="btn-photo" class="icon-btn" type="button" title="Сохранить снимок">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.5" /><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3" /></svg>
+            <span>Снимок</span>
+          </button>
+        </div>
+      </header>
+
+      <aside class="panel panel-left" id="panel-left">
+        <section class="block">
+          <div class="block-head">
+            <span class="num">01</span>
+            <h2>Объектив</h2>
+            <em id="objective-mag">10×</em>
+          </div>
+          <div class="objectives" id="objectives"></div>
+          <div class="spec-row">
+            <span>NA <b id="objective-na">0.25</b></span>
+            <span>окуляр 10×</span>
+          </div>
+        </section>
+
+        <section class="block">
+          <div class="block-head">
+            <span class="num">02</span>
+            <h2>Режим</h2>
+            <em id="mode-hint">проходящий свет</em>
+          </div>
+          <div class="modes" id="modes"></div>
+        </section>
+
+        <section class="block fl-block" id="fl-block" hidden>
+          <div class="block-head">
+            <span class="num">03</span>
+            <h2>Куб</h2>
+            <em>эмиссия</em>
+          </div>
+          <div class="filters" id="filters"></div>
+          <label class="slider">
+            <span>Возбуждение</span>
+            <output id="exc-out">0.90</output>
+            <input id="excitation" type="range" min="0.2" max="1.4" step="0.01" value="0.9" />
+          </label>
+          <button id="btn-bleach" class="link-btn" type="button">восстановить флуорофоры</button>
+        </section>
+
+        <section class="block">
+          <div class="block-head">
+            <span class="num">04</span>
+            <h2>Настройка</h2>
+            <em id="focus-state">в фокусе</em>
+          </div>
+
+          <label class="slider">
+            <span>Фокус</span>
+            <output id="focus-out">0.0 мкм</output>
+            <input id="focus" type="range" min="-1" max="1" step="0.004" value="0" />
+          </label>
+          <label class="slider">
+            <span>Апертура</span>
+            <output id="ap-out">70%</output>
+            <input id="aperture" type="range" min="0.15" max="1" step="0.01" value="0.7" />
+          </label>
+          <label class="slider">
+            <span>Длина волны</span>
+            <output id="wl-out">550 нм</output>
+            <input id="wavelength" type="range" min="420" max="680" step="1" value="550" />
+          </label>
+
+          <details class="fine">
+            <summary>Аберрации и оптика</summary>
+            <label class="slider">
+              <span>Хроматизм</span>
+              <output id="chroma-out">0.18</output>
+              <input id="chroma" type="range" min="0" max="1" step="0.01" value="0.18" />
+            </label>
+            <label class="slider">
+              <span>Сферическая</span>
+              <output id="spherical-out">0.08</output>
+              <input id="spherical" type="range" min="0" max="1" step="0.01" value="0.08" />
+            </label>
+            <label class="check">
+              <input id="drift" type="checkbox" />
+              <span>дрожание столика</span>
+            </label>
+          </details>
+
+          <div class="actions">
+            <button id="btn-focus" class="btn" type="button">Автофокус</button>
+            <button id="btn-pause" class="btn" type="button">Пауза</button>
+            <button id="btn-reset" class="btn ghost" type="button">Новая капля</button>
+          </div>
+        </section>
+      </aside>
+
+      <aside class="panel panel-right" id="panel-right">
+        <section class="block">
+          <div class="block-head">
+            <span class="num">05</span>
+            <h2>Оптика</h2>
+            <em id="mode-badge">BF</em>
+          </div>
+          <dl class="readouts">
+            <div><dt>Увеличение</dt><dd id="r-mag">100×</dd></div>
+            <div><dt>Числовая апертура</dt><dd id="r-na">0.25</dd></div>
+            <div><dt>Разрешение</dt><dd id="r-res">1.3 мкм</dd></div>
+            <div><dt>Глубина резкости</dt><dd id="r-dof">2.9 мкм</dd></div>
+            <div><dt>Поле зрения</dt><dd id="r-fov">1.2 мм</dd></div>
+          </dl>
+          <div class="bar-preview">
+            <i id="bar-fill"></i>
+            <span id="bar-label">200 мкм</span>
+          </div>
+        </section>
+
+        <section class="block eye-only" id="map-block">
+          <div class="block-head">
+            <span class="num">06</span>
+            <h2>Карта капли</h2>
+            <em id="map-zoom">40?</em>
+          </div>
+          <div class="minimap-wrap">
+            <canvas id="minimap" aria-label="Карта капли и положение поля зрения"></canvas>
+          </div>
+          <ul class="legend" id="legend"></ul>
+        </section>
+
+        <section class="block bench-only" id="assembly-block">
+          <div class="block-head">
+            <span class="num">06</span>
+            <h2>Сборка</h2>
+            <em id="assembly-state">готова</em>
+          </div>
+          <ol class="assembly-list" id="assembly-list"></ol>
+          <div class="assembly-actions">
+            <button id="btn-assemble" class="btn ghost" type="button">Разобрать</button>
+          </div>
+        </section>
+
+        <section class="block bench-only" id="bench-info">
+          <p id="hover-hint">Наведите на узел скамьи. Клик по окуляру открывает вид.</p>
+        </section>
+      </aside>
+
+      <div class="eyepiece-ui" id="eyepiece-ui" aria-hidden="true">
+        <div class="reticle" aria-hidden="true">
+          <i class="h"></i><i class="v"></i><b></b>
+        </div>
+        <div class="eye-meta eye-meta-left">
+          <b id="eye-obj">10×</b>
+          <span id="eye-na">NA 0.25 · окуляр 10×</span>
+        </div>
+        <div class="eye-meta eye-meta-right">
+          <em id="eye-mode">СВЕТЛОЕ ПОЛЕ</em>
+          <span id="eye-lambda">λ 550 нм</span>
+        </div>
+        <div class="eye-scale" id="eye-scale">
+          <i></i>
+          <span id="eye-scale-label">200 мкм</span>
+        </div>
+        <div class="eye-bottom">
+          <span>ЛКМ — перемещать препарат</span>
+          <span id="eye-focus">фокус 0.0 мкм</span>
+        </div>
+      </div>
+
+      <div class="bench-cta bench-only" id="bench-cta">
+        <button id="btn-look" class="cta" type="button">
+          Смотреть в окуляр
+          <span aria-hidden="true">→</span>
+        </button>
+        <p>ЛКМ — вращение · колесо — приближение · клик по окуляру</p>
+      </div>
+
+      <div class="toast" id="toast" role="status"></div>
+    </div>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>

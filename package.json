@@ -1,0 +1,22 @@
+{
+  "name": "microscope",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Interactive virtual microscope: a living pond-water specimen seen through physically simulated optics",
+  "author": "Memovoff",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "vite": "^7.0.0",
+    "vitest": "^5.1.2"
+  }
+}
