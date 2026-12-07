@@ -6,12 +6,12 @@
     <title>МИКРО — виртуальный микроскоп</title>
     <meta
       name="description"
-      content="Интерактивная оптическая скамья и живая капля: настройте микроскоп и посмотрите на простейших через физически рассчитанную оптику."
+      content="Интерактивная оптическая скамья и живая капля: настройте микроскоп, найдите организмы в атласе, измерьте их и посмотрите через физически рассчитанную оптику."
     />
     <meta property="og:title" content="МИКРО — виртуальный микроскоп" />
     <meta
       property="og:description"
-      content="Соберите микроскоп, настройте объектив и диафрагму, посмотрите на живую каплю в светлом поле, тёмном поле, фазовом контрасте и флуоресценции."
+      content="Соберите микроскоп, настройте объектив, конденсор и Кёлера, посмотрите на живую каплю в светлом поле, тёмном поле, фазовом контрасте и флуоресценции."
     />
     <meta property="og:type" content="website" />
     <meta name="theme-color" content="#05080c" />
@@ -20,6 +20,7 @@
   <body>
     <div id="app" data-view="bench">
       <canvas id="scene" aria-label="Оптическая скамья микроскопа"></canvas>
+      <canvas id="measure-layer" aria-hidden="true"></canvas>
       <div id="bench-labels" class="bench-labels"></div>
       <div class="screen-vignette" aria-hidden="true"></div>
 
@@ -39,6 +40,15 @@
 
         <div class="top-actions">
           <span class="live"><i id="live-dot"></i>КАПЛЯ ЖИВАЯ</span>
+          <button id="btn-atlas" class="icon-btn atlas-btn" type="button" title="Атлас, задания и дневник">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="3" y="14" width="7" height="7" /><rect x="14" y="14" width="7" height="7" /></svg>
+            <span>Атлас</span>
+            <em id="atlas-count">0/11</em>
+          </button>
+          <button id="btn-journal" class="icon-btn" type="button" title="Сохранить снимок в дневник">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z" /><path d="M8 5V3h8v2M8 10h8M8 14h5" /></svg>
+            <span>В дневник</span>
+          </button>
           <button id="btn-photo" class="icon-btn" type="button" title="Сохранить снимок">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.5" /><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3" /></svg>
             <span>Снимок</span>
@@ -87,12 +97,78 @@
         <section class="block">
           <div class="block-head">
             <span class="num">04</span>
+            <h2>Препарат</h2>
+            <em id="sample-state">пруд</em>
+          </div>
+          <div class="select-grid">
+            <label class="select-field">
+              <span>Проба</span>
+              <select id="sample" aria-label="Проба"></select>
+            </label>
+            <label class="select-field">
+              <span>Окраска</span>
+              <select id="stain" aria-label="Окраска"></select>
+            </label>
+          </div>
+          <p class="sample-note" id="sample-note"></p>
+          <button id="btn-new-drop" class="link-btn" type="button">новая капля этой пробы</button>
+        </section>
+
+        <section class="block">
+          <div class="block-head">
+            <span class="num">05</span>
+            <h2>Свет и среда</h2>
+            <em id="df-state">конденсор 0.90</em>
+          </div>
+          <label class="slider">
+            <span>Конденсор NA</span>
+            <output id="cond-out">0.90</output>
+            <input id="condenser" type="range" min="0.1" max="1.4" step="0.01" value="0.9" />
+          </label>
+          <label class="slider">
+            <span>Полевая диафрагма</span>
+            <output id="field-out">90%</output>
+            <input id="field-dia" type="range" min="0.2" max="1" step="0.01" value="0.9" />
+          </label>
+          <div class="inline-row">
+            <label class="check">
+              <input id="immersion" type="checkbox" />
+              <span>масло для 100×</span>
+            </label>
+            <button id="btn-kohler" class="link-btn" type="button">автоюстировка</button>
+          </div>
+          <details class="fine">
+            <summary>Центровка и покровное стекло</summary>
+            <label class="slider">
+              <span>Центровка X</span>
+              <output id="kx-out">0.05</output>
+              <input id="kohler-x" type="range" min="-0.15" max="0.15" step="0.005" value="0.05" />
+            </label>
+            <label class="slider">
+              <span>Центровка Y</span>
+              <output id="ky-out">−0.03</output>
+              <input id="kohler-y" type="range" min="-0.15" max="0.15" step="0.005" value="-0.03" />
+            </label>
+            <label class="mini-select">
+              <span>Покровное стекло</span>
+              <select id="coverslip" aria-label="Толщина покровного стекла">
+                <option value="0.13">0.13 мм</option>
+                <option value="0.17" selected>0.17 мм</option>
+                <option value="0.21">0.21 мм</option>
+              </select>
+            </label>
+          </details>
+        </section>
+
+        <section class="block">
+          <div class="block-head">
+            <span class="num">06</span>
             <h2>Настройка</h2>
-            <em id="focus-state">в фокусе</em>
+            <em id="focus-state">в плоскости</em>
           </div>
 
           <label class="slider">
-            <span>Фокус</span>
+            <span>Фокус / глубина</span>
             <output id="focus-out">0.0 мкм</output>
             <input id="focus" type="range" min="-1" max="1" step="0.004" value="0" />
           </label>
@@ -125,6 +201,21 @@
             </label>
           </details>
 
+          <details class="fine">
+            <summary>Сенсор</summary>
+            <label class="slider">
+              <span>Экспозиция</span>
+              <output id="exposure-out">1.00×</output>
+              <input id="exposure" type="range" min="0.4" max="1.6" step="0.01" value="1" />
+            </label>
+            <label class="slider">
+              <span>Усиление</span>
+              <output id="gain-out">0.25</output>
+              <input id="gain" type="range" min="0" max="1" step="0.01" value="0.25" />
+            </label>
+            <p class="noise-note">шум <b id="noise-readout">0.032</b></p>
+          </details>
+
           <div class="actions">
             <button id="btn-focus" class="btn" type="button">Автофокус</button>
             <button id="btn-pause" class="btn" type="button">Пауза</button>
@@ -136,16 +227,21 @@
       <aside class="panel panel-right" id="panel-right">
         <section class="block">
           <div class="block-head">
-            <span class="num">05</span>
+            <span class="num">07</span>
             <h2>Оптика</h2>
             <em id="mode-badge">BF</em>
           </div>
           <dl class="readouts">
             <div><dt>Увеличение</dt><dd id="r-mag">100×</dd></div>
-            <div><dt>Числовая апертура</dt><dd id="r-na">0.25</dd></div>
+            <div><dt>Рабочий NA</dt><dd id="r-na">0.25</dd></div>
             <div><dt>Разрешение</dt><dd id="r-res">1.3 мкм</dd></div>
             <div><dt>Глубина резкости</dt><dd id="r-dof">2.9 мкм</dd></div>
             <div><dt>Поле зрения</dt><dd id="r-fov">1.2 мм</dd></div>
+            <div><dt>Конденсор</dt><dd id="r-cond">0.90</dd></div>
+            <div><dt>Тёмное поле</dt><dd id="r-df">DF готов</dd></div>
+            <div><dt>Кёлер</dt><dd id="r-kohler">100%</dd></div>
+            <div><dt>Раб. расстояние</dt><dd id="r-wd">4.0 мм</dd></div>
+            <div><dt>Шум сенсора</dt><dd id="r-noise">0.032</dd></div>
           </dl>
           <div class="bar-preview">
             <i id="bar-fill"></i>
@@ -155,9 +251,9 @@
 
         <section class="block eye-only" id="map-block">
           <div class="block-head">
-            <span class="num">06</span>
+            <span class="num">08</span>
             <h2>Карта капли</h2>
-            <em id="map-zoom">40?</em>
+            <em id="map-zoom">40×</em>
           </div>
           <div class="minimap-wrap">
             <canvas id="minimap" aria-label="Карта капли и положение поля зрения"></canvas>
@@ -167,7 +263,7 @@
 
         <section class="block bench-only" id="assembly-block">
           <div class="block-head">
-            <span class="num">06</span>
+            <span class="num">08</span>
             <h2>Сборка</h2>
             <em id="assembly-state">готова</em>
           </div>
@@ -175,6 +271,19 @@
           <div class="assembly-actions">
             <button id="btn-assemble" class="btn ghost" type="button">Разобрать</button>
           </div>
+        </section>
+
+        <section class="block eye-only" id="measure-block">
+          <div class="block-head">
+            <span class="num">09</span>
+            <h2>Измерения</h2>
+            <em id="measure-state">выкл</em>
+          </div>
+          <div class="measure-actions">
+            <button id="btn-ruler" class="btn ghost" type="button">Линейка</button>
+            <button id="btn-speed" class="btn ghost" type="button">Скорость</button>
+          </div>
+          <p class="measure-result" id="measure-result">Протяните линию по организму или кликните по плывущей клетке.</p>
         </section>
 
         <section class="block bench-only" id="bench-info">
@@ -199,8 +308,8 @@
           <span id="eye-scale-label">200 мкм</span>
         </div>
         <div class="eye-bottom">
-          <span>ЛКМ — перемещать препарат</span>
-          <span id="eye-focus">фокус 0.0 мкм</span>
+          <span>ЛКМ — перемещать препарат · колесо — глубина</span>
+          <span id="eye-focus">плоскость 0.0 мкм</span>
         </div>
       </div>
 
@@ -213,6 +322,42 @@
       </div>
 
       <div class="toast" id="toast" role="status"></div>
+
+      <aside class="discovery" id="discovery" hidden aria-live="polite">
+        <i class="discovery-dot" id="discovery-dot"></i>
+        <div class="discovery-text">
+          <p class="discovery-kicker">новый организм в атласе</p>
+          <h3 id="discovery-name"></h3>
+          <p id="discovery-fact"></p>
+          <p class="discovery-meta" id="discovery-meta"></p>
+        </div>
+        <button class="discovery-open" id="discovery-open" type="button">В атлас →</button>
+        <button class="discovery-x" id="discovery-close" type="button" aria-label="Закрыть карточку">×</button>
+      </aside>
+
+      <div class="perf" id="perf" hidden></div>
+
+      <div class="modal" id="atlas-modal" hidden>
+        <div class="modal-scrim" id="atlas-scrim"></div>
+        <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="atlas-title">
+          <header class="modal-head">
+            <div>
+              <p class="modal-kicker">полевой журнал</p>
+              <h2 id="atlas-title">АТЛАС КАПЛИ</h2>
+            </div>
+            <div class="modal-tools">
+              <span class="modal-progress" id="atlas-progress">0/11</span>
+              <button class="modal-close" id="atlas-close" type="button" aria-label="Закрыть атлас">×</button>
+            </div>
+          </header>
+          <nav class="modal-tabs" id="atlas-tabs">
+            <button type="button" data-tab="atlas" class="is-active">Атлас</button>
+            <button type="button" data-tab="tasks">Задания <b id="task-count">0</b></button>
+            <button type="button" data-tab="journal">Дневник <b id="journal-count">0</b></button>
+          </nav>
+          <div class="modal-body" id="atlas-body"></div>
+        </section>
+      </div>
     </div>
 
     <script type="module" src="./src/main.js"></script>

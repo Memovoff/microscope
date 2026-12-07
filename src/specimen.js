@@ -1,21 +1,15 @@
-// A living pond-water drop. Agent based, drawn twice: transmitted light and
-// fluorescence. Coordinates are millimetres, y grows downwards like a canvas.
+// A living drop of water. Agent based, drawn twice: transmitted light and
+// fluorescence. Coordinates are millimetres, y grows downwards like a canvas,
+// z is the depth inside the wet mount (also millimetres).
+
+import { sampleById, sampleComposition } from './samples.js';
+import { DEPTH_MM } from './physics.js';
 
 export const DROP_RADIUS = 1.5;
 export const SPECIMEN_SIZE = 1024;
 export const TAU = Math.PI * 2;
 
-const COUNTS = {
-  paramecium: 14,
-  euglena: 72,
-  rotifer: 12,
-  diatom: 68,
-  amoeba: 7,
-  bacterium: 940,
-  fiber: 26,
-  detritus: 64,
-  bubble: 5,
-};
+const THIN_TYPES = new Set(['bacterium', 'detritus', 'fiber', 'bubble']);
 
 export function mulberry32(seed) {
   let a = seed >>> 0;
@@ -36,14 +30,18 @@ const lerpAngle = (from, to, k) => {
 const range = (rnd, min, max) => min + rnd() * (max - min);
 
 export class Specimen {
-  constructor(seed = 7) {
+  constructor(seed = 7, sample = 'pond') {
     this.seed = seed | 0;
+    this.sample = sample;
     this.glow = null;
-    this.reset(this.seed);
+    this.reset(this.seed, sample);
   }
 
-  reset(seed = this.seed) {
+  reset(seed = this.seed, sample = this.sample) {
     this.seed = seed >>> 0;
+    this.sample = sample;
+    this.profile = sampleById(sample);
+    this.counts = sampleComposition(sample);
     this.rng = mulberry32(this.seed);
     this.time = 0;
     this.items = [];
@@ -97,10 +95,12 @@ export class Specimen {
     const add = (type, extra = {}) => {
       const a = rnd() * TAU;
       const r = Math.sqrt(rnd()) * R;
+      const depth = THIN_TYPES.has(type) ? 0.45 : 1;
       const item = {
         type,
         x: Math.cos(a) * r,
         y: Math.sin(a) * r,
+        z: this.pick(rnd, -1, 1) * DEPTH_MM * depth,
         a: rnd() * TAU,
         phase: rnd() * TAU,
         spin: this.pick(rnd, -0.5, 0.5),
@@ -116,7 +116,7 @@ export class Specimen {
       return item;
     };
 
-    for (let i = 0; i < COUNTS.paramecium; i++) {
+    for (let i = 0; i < this.counts.paramecium; i++) {
       const item = add('paramecium', {
         ...(i === 0
           ? { x: this.hotspot.x + 0.06, y: this.hotspot.y - 0.03 }
@@ -144,7 +144,7 @@ export class Specimen {
       }
     }
 
-    for (let i = 0; i < COUNTS.euglena; i++) {
+    for (let i = 0; i < this.counts.euglena; i++) {
       const item = add('euglena', {
         ...(i < 3
           ? { x: this.hotspot.x - 0.12 + i * 0.09, y: this.hotspot.y + 0.12 - i * 0.06 }
@@ -165,7 +165,7 @@ export class Specimen {
       }
     }
 
-    for (let i = 0; i < COUNTS.rotifer; i++) {
+    for (let i = 0; i < this.counts.rotifer; i++) {
       add('rotifer', {
         ...(rnd() < 0.2 ? nearFloc() : null),
         size: this.pick(rnd, 0.12, 0.18),
@@ -175,7 +175,7 @@ export class Specimen {
       });
     }
 
-    for (let i = 0; i < COUNTS.diatom; i++) {
+    for (let i = 0; i < this.counts.diatom; i++) {
       const item = add('diatom', {
         ...(rnd() < 0.45 ? nearFloc() : null),
         size: this.pick(rnd, 0.024, 0.065),
@@ -191,7 +191,7 @@ export class Specimen {
       }
     }
 
-    for (let i = 0; i < COUNTS.amoeba; i++) {
+    for (let i = 0; i < this.counts.amoeba; i++) {
       const item = add('amoeba', {
         size: this.pick(rnd, 0.13, 0.2),
         speed: this.pick(rnd, 0.006, 0.014),
@@ -206,7 +206,68 @@ export class Specimen {
       }
     }
 
-    for (let i = 0; i < COUNTS.bacterium; i++) {
+    for (let i = 0; i < this.counts.stentor; i++) {
+      add('stentor', {
+        ...(rnd() < 0.7 ? nearFloc() : null),
+        size: this.pick(rnd, 0.3, 0.55),
+        speed: this.pick(rnd, 0.003, 0.008),
+        attached: rnd() < 0.7,
+        contract: 0,
+        pulse: rnd() * TAU,
+      });
+    }
+
+    for (let i = 0; i < this.counts.vorticella; i++) {
+      const anchor = nearFloc();
+      add('vorticella', {
+        x: anchor.x,
+        y: anchor.y,
+        size: this.pick(rnd, 0.035, 0.07),
+        stalk: this.pick(rnd, 0.08, 0.19),
+        attached: true,
+        speed: 0,
+        coil: 0,
+        twitch: rnd() * 4,
+        pulse: rnd() * TAU,
+      });
+    }
+
+    for (let i = 0; i < this.counts.volvox; i++) {
+      add('volvox', {
+        size: this.pick(rnd, 0.17, 0.27),
+        speed: this.pick(rnd, 0.004, 0.012),
+        daughters: 2 + Math.floor(rnd() * 4),
+        roll: rnd() * TAU,
+      });
+    }
+
+    for (let i = 0; i < this.counts.desmid; i++) {
+      const item = add('desmid', {
+        ...(rnd() < 0.3 ? nearFloc() : null),
+        size: this.pick(rnd, 0.045, 0.115),
+        shape: Math.floor(rnd() * 3),
+        speed: this.pick(rnd, 0.001, 0.005),
+      });
+      for (let s = 0; s < 5; s++) {
+        item.spots.push({
+          x: this.pick(rnd, -0.3, 0.3),
+          y: this.pick(rnd, -0.2, 0.2),
+          r: this.pick(rnd, 0.04, 0.09),
+        });
+      }
+    }
+
+    for (let i = 0; i < this.counts.tardigrade; i++) {
+      add('tardigrade', {
+        ...(rnd() < 0.5 ? nearFloc() : null),
+        size: this.pick(rnd, 0.13, 0.23),
+        speed: this.pick(rnd, 0.006, 0.016),
+        rest: 0,
+        legPhase: rnd() * TAU,
+      });
+    }
+
+    for (let i = 0; i < this.counts.bacterium; i++) {
       add('bacterium', {
         ...(rnd() < 0.74 ? nearFloc() : null),
         size: this.pick(rnd, 0.0016, 0.0034),
@@ -216,7 +277,7 @@ export class Specimen {
       });
     }
 
-    for (let i = 0; i < COUNTS.fiber; i++) {
+    for (let i = 0; i < this.counts.fiber; i++) {
       add('fiber', {
         size: this.pick(rnd, 0.25, 1.1),
         bend: this.pick(rnd, -0.2, 0.2),
@@ -224,7 +285,7 @@ export class Specimen {
       });
     }
 
-    for (let i = 0; i < COUNTS.detritus; i++) {
+    for (let i = 0; i < this.counts.detritus; i++) {
       const item = add('detritus', {
         ...(rnd() < 0.62 ? nearFloc() : null),
         size: this.pick(rnd, 0.01, 0.05),
@@ -239,7 +300,7 @@ export class Specimen {
       }
     }
 
-    for (let i = 0; i < COUNTS.bubble; i++) {
+    for (let i = 0; i < this.counts.bubble; i++) {
       add('bubble', { size: this.pick(rnd, 0.05, 0.17) });
     }
   }
@@ -348,6 +409,73 @@ export class Specimen {
           }
           break;
         }
+        case 'stentor': {
+          it.pulse += dt * 1.4;
+          it.contract = Math.max(0, it.contract - dt * 2.8);
+          if (rnd() < dt * 0.06) it.contract = 1;
+          if (it.attached) {
+            it.a += Math.sin(it.pulse * 0.6) * 0.12 * dt + (rnd() - 0.5) * 0.08 * dt;
+          } else {
+            it.a += (rnd() - 0.5) * 0.7 * dt;
+            it.x += Math.cos(it.a) * it.speed * dt + flowX(it.y) * dt * 0.4;
+            it.y += Math.sin(it.a) * it.speed * dt + flowY(it.x) * dt * 0.4;
+            if (dist > R - 0.2) it.a = lerpAngle(it.a, Math.atan2(-dy, -dx), dt * 2);
+          }
+          if (it.feedTimer <= 0) {
+            it.feedTimer = 0.55 + rnd() * 0.4;
+            const reach = it.size * 0.42;
+            for (let j = 0; j < this.items.length; j++) {
+              const other = this.items[j];
+              if (other.type !== 'bacterium' || other.dead) continue;
+              if (Math.hypot(other.x - it.x, other.y - it.y) < reach) {
+                other.dead = true;
+                it.food = Math.min(6, it.food + 1);
+              }
+            }
+          }
+          break;
+        }
+        case 'vorticella': {
+          it.pulse += dt * 3.2;
+          it.twitch -= dt;
+          if (it.twitch <= 0) {
+            it.twitch = 3 + rnd() * 5;
+            it.coil = 1;
+          }
+          it.coil = Math.max(0, it.coil - dt * 2.4);
+          it.a += Math.sin(it.pulse * 0.8) * 0.02 * dt;
+          break;
+        }
+        case 'volvox': {
+          it.roll += dt * (0.5 + it.spin * 0.2);
+          it.a += (rnd() - 0.5) * 0.5 * dt;
+          it.x += Math.cos(it.a) * it.speed * dt + flowX(it.y) * dt * 0.5;
+          it.y += Math.sin(it.a) * it.speed * dt + flowY(it.x) * dt * 0.5;
+          if (dist > R - it.size * 0.55) it.a = lerpAngle(it.a, Math.atan2(-dy, -dx), dt * 2.4);
+          break;
+        }
+        case 'desmid': {
+          it.a += it.spin * dt * 0.12;
+          it.x += Math.cos(it.a) * it.speed * dt + flowX(it.y) * dt * 0.5;
+          it.y += Math.sin(it.a) * it.speed * dt + flowY(it.x) * dt * 0.5;
+          it.x += (rnd() - 0.5) * 0.0008 * dt;
+          it.y += (rnd() - 0.5) * 0.0008 * dt;
+          if (dist > R - 0.05) it.a = lerpAngle(it.a, Math.atan2(-dy, -dx), dt * 3);
+          break;
+        }
+        case 'tardigrade': {
+          it.legPhase += dt * 5;
+          it.rest = Math.max(0, it.rest - dt);
+          if (it.rest <= 0) {
+            it.a += (rnd() - 0.5) * 1.1 * dt;
+            const v = it.speed * (0.45 + 0.55 * Math.abs(Math.sin(it.legPhase * 0.5)));
+            it.x += Math.cos(it.a) * v * dt + flowX(it.y) * dt * 0.3;
+            it.y += Math.sin(it.a) * v * dt + flowY(it.x) * dt * 0.3;
+            if (rnd() < dt * 0.05) it.rest = 0.8 + rnd() * 2.2;
+            if (dist > R - 0.18) it.a = lerpAngle(it.a, Math.atan2(-dy, -dx), dt * 2.4);
+          }
+          break;
+        }
         case 'bacterium': {
           it.x += Math.cos(it.angle) * it.speed * dt + flowX(it.y) * dt;
           it.y += Math.sin(it.angle) * it.speed * dt + flowY(it.x) * dt;
@@ -373,7 +501,15 @@ export class Specimen {
         const k = limit / r;
         it.x *= k;
         it.y *= k;
-        if (it.type === 'paramecium' || it.type === 'euglena' || it.type === 'rotifer') {
+        if (
+          !it.attached &&
+          (it.type === 'paramecium' ||
+            it.type === 'euglena' ||
+            it.type === 'rotifer' ||
+            it.type === 'volvox' ||
+            it.type === 'tardigrade' ||
+            it.type === 'stentor')
+        ) {
           it.a = Math.atan2(-it.y, -it.x) + (rnd() - 0.5) * 0.6;
         }
       }
@@ -384,7 +520,8 @@ export class Specimen {
       this.items = this.items.filter((it) => !it.dead);
     }
     const bac = this.items.reduce((n, it) => n + (it.type === 'bacterium' ? 1 : 0), 0);
-    if (bac < 900 && rnd() < dt * 4.0) {
+    const targetBac = Math.max(280, Math.round((this.counts.bacterium ?? 800) * 0.95));
+    if (bac < targetBac && rnd() < dt * 4.0) {
       const host = this.items.find((it) => it.type === 'detritus');
       const base = host ?? { x: 0, y: 0 };
       const n = 1 + Math.floor(rnd() * 3);
@@ -395,6 +532,7 @@ export class Specimen {
           type: 'bacterium',
           x: base.x + Math.cos(a) * rr,
           y: base.y + Math.sin(a) * rr,
+          z: range(rnd, -1, 1) * DEPTH_MM * 0.45,
           a: rnd() * TAU,
           angle: rnd() * TAU,
           phase: rnd() * TAU,
@@ -410,6 +548,17 @@ export class Specimen {
         });
       }
     }
+  }
+
+  /**
+   * Let the drop keep living while the tab was closed. Full-rate stepping is
+   * too expensive for hours of absence, so catch up for a bounded time.
+   */
+  fastForward(seconds, maxSteps = 1800) {
+    const target = Math.max(0, Math.min(seconds, maxSteps * 0.05, 180));
+    const steps = Math.floor(target / 0.05);
+    for (let i = 0; i < steps; i++) this.step(0.05);
+    return this.time;
   }
 
   count(type) {
@@ -443,14 +592,15 @@ export class Specimen {
     this.ensureSprites();
     const size = transCtx.canvas.width;
     const scale = size / view.fov;
-    const half = view.fov / 2;
     const sx = (x) => (x - view.cx) * scale + size / 2;
     const sy = (y) => (y - view.cy) * scale + size / 2;
     const t = this.time;
+    const palette = this.profile.palette;
 
     transCtx.setTransform(1, 0, 0, 1, 0, 0);
     transCtx.globalAlpha = 1;
     transCtx.globalCompositeOperation = 'source-over';
+    transCtx.filter = 'none';
 
     // Water background. The optics shader adds the final illumination falloff.
     const bg = transCtx.createRadialGradient(
@@ -461,20 +611,37 @@ export class Specimen {
       size * 0.5,
       size * 0.72,
     );
-    bg.addColorStop(0, '#e9edde');
-    bg.addColorStop(0.55, '#e2e8d7');
-    bg.addColorStop(1, '#d5dfcf');
+    bg.addColorStop(0, palette.water[0]);
+    bg.addColorStop(0.55, palette.water[1]);
+    bg.addColorStop(1, palette.water[2]);
     transCtx.fillStyle = bg;
     transCtx.fillRect(0, 0, size, size);
+
+    // Soft organic flocs give each sample its own texture.
+    for (const f of this.flocs) {
+      const fx = sx(f.x);
+      const fy = sy(f.y);
+      const fr = Math.max(2, f.r * scale * 1.2);
+      if (fx < -fr || fy < -fr || fx > size + fr || fy > size + fr) continue;
+      const g = transCtx.createRadialGradient(fx, fy, 0, fx, fy, fr);
+      const [r, gg, b] = palette.floc;
+      g.addColorStop(0, `rgba(${r},${gg},${b},0.09)`);
+      g.addColorStop(1, `rgba(${r},${gg},${b},0)`);
+      transCtx.fillStyle = g;
+      transCtx.beginPath();
+      transCtx.arc(fx, fy, fr, 0, TAU);
+      transCtx.fill();
+    }
 
     for (const m of this.motes) {
       const mx = sx(m.x);
       const my = sy(m.y);
       const mr = m.r * scale;
       if (mx < -mr || my < -mr || mx > size + mr || my > size + mr) continue;
+      const [r, gg, b] = palette.mote;
       const g = transCtx.createRadialGradient(mx, my, 0, mx, my, mr);
-      g.addColorStop(0, `rgba(132,154,128,${m.a})`);
-      g.addColorStop(1, 'rgba(150,170,145,0)');
+      g.addColorStop(0, `rgba(${r},${gg},${b},${m.a})`);
+      g.addColorStop(1, `rgba(${r},${gg},${b},0)`);
       transCtx.fillStyle = g;
       transCtx.beginPath();
       transCtx.arc(mx, my, mr, 0, TAU);
@@ -484,6 +651,7 @@ export class Specimen {
     // Fluorophore field
     fluorCtx.setTransform(1, 0, 0, 1, 0, 0);
     fluorCtx.globalCompositeOperation = 'source-over';
+    fluorCtx.filter = 'none';
     fluorCtx.fillStyle = '#000';
     fluorCtx.fillRect(0, 0, size, size);
     const haze = fluorCtx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size * 0.55);
@@ -493,16 +661,65 @@ export class Specimen {
     fluorCtx.fillRect(0, 0, size, size);
     fluorCtx.globalCompositeOperation = 'lighter';
 
-    const order = ['bubble', 'fiber', 'detritus', 'diatom', 'euglena', 'paramecium', 'amoeba', 'rotifer', 'bacterium'];
+    const order = [
+      'bubble',
+      'fiber',
+      'detritus',
+      'desmid',
+      'diatom',
+      'volvox',
+      'euglena',
+      'tardigrade',
+      'paramecium',
+      'stentor',
+      'vorticella',
+      'amoeba',
+      'rotifer',
+      'bacterium',
+    ];
     const sorted = this.items.slice().sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type));
 
+    // Depth of field is drawn as a small stack of bands. Everything close to
+    // the focal plane stays sharp; the rest is blurred before the shader ever
+    // sees it, so scrolling the focus wheel moves through the wet mount.
+    const plane = Number.isFinite(view.plane) ? view.plane : 0;
+    const depthBlur = Number.isFinite(view.depthBlur) ? view.depthBlur : 1;
+    const bandFor = (it) => {
+      const d = Math.abs((it.z ?? 0) - plane);
+      if (THIN_TYPES.has(it.type)) return d < 0.02 ? 0 : d < 0.045 ? 1 : 2;
+      return d < 0.008 ? 0 : d < 0.022 ? 1 : d < 0.045 ? 2 : 3;
+    };
+    const blurPx = [0, 0.7, 1.7, 3.4];
+
+    const buckets = [[], [], [], []];
     for (const it of sorted) {
       const margin = it.size * scale + 16;
       const px = sx(it.x);
       const py = sy(it.y);
       if (px < -margin || py < -margin || px > size + margin || py > size + margin) continue;
-      drawTrans[it.type](transCtx, it, px, py, scale, t);
-      drawFluor[it.type](fluorCtx, it, px, py, scale, t, this.glow);
+      buckets[bandFor(it)].push({ it, px, py });
+    }
+
+    for (let band = 0; band < buckets.length; band++) {
+      if (!buckets[band].length) continue;
+      const blur = blurPx[band] * depthBlur;
+      const filter = blur > 0.25 ? `blur(${blur.toFixed(1)}px)` : 'none';
+      transCtx.filter = filter;
+      fluorCtx.filter = filter;
+      for (const { it, px, py } of buckets[band]) {
+        drawTrans[it.type](transCtx, it, px, py, scale, t);
+        drawFluor[it.type](fluorCtx, it, px, py, scale, t, this.glow);
+      }
+    }
+    transCtx.filter = 'none';
+    fluorCtx.filter = 'none';
+
+    if (Array.isArray(view.stainTint)) {
+      const [r, g, b] = view.stainTint;
+      transCtx.globalCompositeOperation = 'multiply';
+      transCtx.fillStyle = `rgb(${r}, ${g}, ${b})`;
+      transCtx.fillRect(0, 0, size, size);
+      transCtx.globalCompositeOperation = 'source-over';
     }
 
     fluorCtx.globalCompositeOperation = 'source-over';
@@ -1018,6 +1235,325 @@ const drawTrans = {
     ctx.restore();
   },
 
+  tardigrade(ctx, it, x, y, scale, t) {
+    const L = it.size * scale;
+    if (L < 12) {
+      ctx.fillStyle = 'rgba(176, 152, 108, 0.4)';
+      ctx.beginPath();
+      ctx.ellipse(x, y, Math.max(1, L * 0.5), Math.max(0.8, L * 0.32), it.a, 0, TAU);
+      ctx.fill();
+      return;
+    }
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(it.a);
+    const W = L * 0.5;
+
+    // Eight stubby legs with claws.
+    for (let i = 0; i < 4; i++) {
+      const lx = L * (0.28 - i * 0.2);
+      for (const side of [-1, 1]) {
+        const swing = Math.sin(it.legPhase + i * 1.5 + (side > 0 ? Math.PI : 0)) * L * 0.035;
+        const ex = lx - L * 0.07 + swing;
+        const ey = side * W * 0.55;
+        ctx.beginPath();
+        ctx.moveTo(lx, side * W * 0.26);
+        ctx.quadraticCurveTo(lx + swing * 0.5, side * W * 0.44, ex, ey);
+        ctx.strokeStyle = 'rgba(94, 78, 52, 0.62)';
+        ctx.lineWidth = Math.max(0.8, L * 0.018);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(ex, ey, Math.max(0.7, L * 0.012), 0, TAU);
+        ctx.fillStyle = 'rgba(92, 74, 48, 0.6)';
+        ctx.fill();
+        for (const k of [-0.6, 0.6]) {
+          ctx.beginPath();
+          ctx.moveTo(ex, ey);
+          ctx.lineTo(ex + Math.cos(k) * L * 0.035, ey + Math.sin(k) * L * 0.035 + side * W * 0.01);
+          ctx.strokeStyle = 'rgba(80, 64, 40, 0.5)';
+          ctx.lineWidth = Math.max(0.5, L * 0.008);
+          ctx.stroke();
+        }
+      }
+    }
+
+    // Segmented body, four overlapping lobes.
+    for (let i = 0; i < 4; i++) {
+      const lx = L * (0.3 - i * 0.2);
+      const rr = L * (0.13 + 0.02 * Math.sin(it.legPhase + i));
+      ctx.beginPath();
+      ctx.ellipse(lx, 0, rr, W * (0.31 + 0.04 * Math.sin(i * 1.2)), 0, 0, TAU);
+      ctx.fillStyle = 'rgba(206, 178, 128, 0.55)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(92, 74, 46, 0.6)';
+      ctx.lineWidth = Math.max(0.6, L * 0.006);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.ellipse(L * 0.36, 0, L * 0.12, W * 0.26, 0, 0, TAU);
+    ctx.fillStyle = 'rgba(218, 190, 138, 0.62)';
+    ctx.fill();
+    ctx.stroke();
+
+    // Eyes and mouth.
+    ctx.fillStyle = 'rgba(44, 36, 24, 0.72)';
+    ctx.beginPath();
+    ctx.arc(L * 0.4, -W * 0.12, Math.max(0.7, L * 0.012), 0, TAU);
+    ctx.arc(L * 0.4, W * 0.12, Math.max(0.7, L * 0.012), 0, TAU);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(L * 0.47, 0, Math.max(0.6, L * 0.009), 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  },
+
+  stentor(ctx, it, x, y, scale, t) {
+    const L = it.size * scale;
+    if (L < 10) {
+      ctx.fillStyle = 'rgba(126, 160, 176, 0.42)';
+      ctx.beginPath();
+      ctx.ellipse(x, y, Math.max(1, L * 0.5), Math.max(0.8, L * 0.22), it.a, 0, TAU);
+      ctx.fill();
+      return;
+    }
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(it.a);
+    const contract = 1 - 0.3 * (it.contract ?? 0);
+    const len = L * contract;
+    const W = L * 0.4;
+    const mouth = W * 0.92;
+
+    ctx.beginPath();
+    ctx.moveTo(-len * 0.5, 0);
+    ctx.bezierCurveTo(-len * 0.32, -mouth * 0.4, len * 0.08, -mouth * 0.75, len * 0.5, -mouth);
+    ctx.quadraticCurveTo(len * 0.46, 0, len * 0.5, mouth);
+    ctx.bezierCurveTo(len * 0.08, mouth * 0.75, -len * 0.32, mouth * 0.4, -len * 0.5, 0);
+    ctx.closePath();
+    const g = ctx.createLinearGradient(0, -mouth, 0, mouth);
+    g.addColorStop(0, 'rgba(196, 226, 222, 0.5)');
+    g.addColorStop(0.5, 'rgba(122, 170, 176, 0.46)');
+    g.addColorStop(1, 'rgba(78, 132, 146, 0.5)');
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(46, 82, 90, 0.62)';
+    ctx.lineWidth = Math.max(0.7, L * 0.006);
+    ctx.stroke();
+
+    // Macronucleus as a chain of beads.
+    ctx.fillStyle = 'rgba(62, 92, 104, 0.4)';
+    for (let i = 0; i < 7; i++) {
+      const bx = -len * 0.28 + i * len * 0.1;
+      ctx.beginPath();
+      ctx.arc(bx, Math.sin(i * 1.7 + it.pulse) * mouth * 0.06, Math.max(0.8, L * 0.018), 0, TAU);
+      ctx.fill();
+    }
+
+    // Ciliary band around the mouth.
+    if (L > 40) {
+      ctx.strokeStyle = 'rgba(56, 96, 104, 0.34)';
+      ctx.lineWidth = Math.max(0.4, L * 0.003);
+      ctx.beginPath();
+      for (let i = 0; i < 30; i++) {
+        const u = i / 29;
+        const a = Math.PI * (0.08 + 0.84 * u);
+        const bx = len * 0.5 - Math.cos(a) * len * 0.02;
+        const by = -Math.cos(a) * mouth;
+        const lenCil = L * (0.018 + 0.014 * Math.sin(t * 12 + i));
+        ctx.moveTo(bx, by);
+        ctx.lineTo(bx + lenCil, by - Math.sin(a) * lenCil * 0.6);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  },
+
+  vorticella(ctx, it, x, y, scale, t) {
+    const L = it.size * scale;
+    const stalk = it.stalk * scale;
+    if (L < 5) {
+      ctx.fillStyle = 'rgba(150, 164, 190, 0.45)';
+      ctx.beginPath();
+      ctx.arc(x, y, Math.max(0.8, L * 0.5), 0, TAU);
+      ctx.fill();
+      return;
+    }
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(it.a);
+    const coil = it.coil ?? 0;
+    const bellX = -stalk * (1 - 0.35 * coil);
+
+    // Contractile stalk: a smooth curve that coils when twitching.
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    if (coil > 0.04 && stalk > 10) {
+      const turns = 1.4 * coil;
+      for (let i = 1; i <= 22; i++) {
+        const u = i / 22;
+        const a = u * turns * TAU;
+        const r = L * 0.16 * coil * u;
+        ctx.lineTo(bellX * u + Math.cos(a) * r, Math.sin(a) * r);
+      }
+    } else {
+      ctx.quadraticCurveTo(bellX * 0.45, -L * 0.08, bellX, 0);
+    }
+    ctx.strokeStyle = 'rgba(86, 106, 130, 0.6)';
+    ctx.lineWidth = Math.max(0.6, L * 0.028);
+    ctx.stroke();
+
+    // Bell.
+    ctx.beginPath();
+    ctx.ellipse(bellX, 0, L * 0.42, L * 0.34, 0, 0, TAU);
+    ctx.fillStyle = 'rgba(204, 216, 238, 0.5)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(64, 84, 112, 0.62)';
+    ctx.lineWidth = Math.max(0.5, L * 0.018);
+    ctx.stroke();
+
+    // Corona.
+    if (L > 8) {
+      ctx.beginPath();
+      for (let i = 0; i < 20; i++) {
+        const a = -Math.PI * 0.5 + (i / 20) * Math.PI;
+        const bx = bellX + Math.cos(a) * L * 0.42;
+        const by = Math.sin(a) * L * 0.34;
+        const beat = 0.5 + 0.5 * Math.sin(t * 14 + i * 0.9 + it.pulse);
+        ctx.moveTo(bx, by);
+        ctx.lineTo(bx + L * (0.05 + 0.03 * beat), by + Math.sin(a) * L * 0.05);
+      }
+      ctx.strokeStyle = 'rgba(74, 96, 124, 0.34)';
+      ctx.lineWidth = Math.max(0.35, L * 0.006);
+      ctx.stroke();
+    }
+    ctx.restore();
+  },
+
+  volvox(ctx, it, x, y, scale, t) {
+    const R = (it.size * scale) / 2;
+    if (R < 4) {
+      ctx.fillStyle = 'rgba(140, 196, 116, 0.4)';
+      ctx.beginPath();
+      ctx.arc(x, y, Math.max(1, R), 0, TAU);
+      ctx.fill();
+      return;
+    }
+    const g = ctx.createRadialGradient(x - R * 0.3, y - R * 0.35, R * 0.1, x, y, R);
+    g.addColorStop(0, 'rgba(224, 244, 206, 0.34)');
+    g.addColorStop(0.72, 'rgba(150, 206, 132, 0.32)');
+    g.addColorStop(1, 'rgba(82, 142, 82, 0.46)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, R, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(54, 100, 60, 0.55)';
+    ctx.lineWidth = Math.max(0.5, R * 0.02);
+    ctx.stroke();
+
+    // Cells on the sphere surface.
+    const n = Math.min(180, Math.max(24, Math.round(R * 0.7)));
+    for (let i = 0; i < n; i++) {
+      const a = i * 2.39996 + it.roll;
+      const rr = R * 0.82 * Math.sqrt((i + 0.5) / n);
+      const px = x + Math.cos(a) * rr;
+      const py = y + Math.sin(a) * rr;
+      ctx.beginPath();
+      ctx.arc(px, py, Math.max(0.5, R * 0.025), 0, TAU);
+      ctx.fillStyle = 'rgba(70, 128, 66, 0.5)';
+      ctx.fill();
+    }
+
+    // Daughter colonies.
+    for (let i = 0; i < (it.daughters ?? 3); i++) {
+      const a = (i / (it.daughters ?? 3)) * TAU + it.roll * 0.5;
+      const rr = R * 0.35;
+      const px = x + Math.cos(a) * rr;
+      const py = y + Math.sin(a) * rr;
+      ctx.beginPath();
+      ctx.arc(px, py, Math.max(1, R * 0.14), 0, TAU);
+      ctx.fillStyle = 'rgba(112, 176, 96, 0.5)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(54, 100, 60, 0.35)';
+      ctx.lineWidth = Math.max(0.3, R * 0.008);
+      ctx.stroke();
+    }
+  },
+
+  desmid(ctx, it, x, y, scale, t) {
+    const L = it.size * scale;
+    if (L < 3) {
+      ctx.fillStyle = 'rgba(140, 190, 116, 0.4)';
+      ctx.beginPath();
+      ctx.arc(x, y, Math.max(0.7, L * 0.5), 0, TAU);
+      ctx.fill();
+      return;
+    }
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(it.a);
+    const R = L * 0.5;
+    ctx.strokeStyle = 'rgba(54, 98, 58, 0.66)';
+    ctx.lineWidth = Math.max(0.5, L * 0.012);
+    ctx.fillStyle = 'rgba(166, 210, 140, 0.46)';
+
+    if (it.shape === 1) {
+      // Closterium: crescent.
+      ctx.beginPath();
+      ctx.arc(0, R * 0.45, R * 1.05, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.arc(0, R * 0.35, R * 0.72, Math.PI * 1.85, Math.PI * 1.15, true);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-R * 0.35, R * 0.12);
+      ctx.quadraticCurveTo(0, R * 0.28, R * 0.35, R * 0.12);
+      ctx.strokeStyle = 'rgba(70, 116, 66, 0.28)';
+      ctx.lineWidth = Math.max(0.3, L * 0.006);
+      ctx.stroke();
+    } else if (it.shape === 2) {
+      // Micrasterias: lobed disc.
+      const lobes = 8;
+      ctx.beginPath();
+      for (let i = 0; i <= lobes * 2; i++) {
+        const a = (i / (lobes * 2)) * TAU;
+        const rr = R * (i % 2 === 0 ? 1 : 0.66);
+        const px = Math.cos(a) * rr;
+        const py = Math.sin(a) * rr;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, -R);
+      ctx.lineTo(0, R);
+      ctx.strokeStyle = 'rgba(54, 98, 58, 0.4)';
+      ctx.stroke();
+    } else {
+      // Cosmarium: two rounded semicells with a narrow isthmus.
+      ctx.beginPath();
+      ctx.ellipse(0, -R * 0.48, R * 0.72, R * 0.5, 0, 0, TAU);
+      ctx.ellipse(0, R * 0.48, R * 0.72, R * 0.5, 0, 0, TAU);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-R * 0.2, 0);
+      ctx.lineTo(R * 0.2, 0);
+      ctx.strokeStyle = 'rgba(50, 92, 54, 0.5)';
+      ctx.lineWidth = Math.max(0.4, L * 0.014);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(70, 126, 66, 0.34)';
+      for (let i = 0; i < 6; i++) {
+        const a = i * 1.7 + it.phase;
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * R * 0.4, Math.sin(a) * R * 0.55, Math.max(0.5, R * 0.07), 0, TAU);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  },
+
   bacterium(ctx, it, x, y, scale, t) {
     const L = it.size * scale;
     if (L < 1.1) {
@@ -1204,6 +1740,72 @@ const drawFluor = {
     for (let i = 0; i < Math.min(it.food, 5); i++) {
       const s = it.spots[i];
       glowAt(ctx, sprites, 'gfp', s.x * L, s.y * L, L * s.r * 1.6, 0.3);
+    }
+    ctx.restore();
+  },
+
+  tardigrade(ctx, it, x, y, scale, t, sprites) {
+    const L = it.size * scale;
+    if (L < 14) return;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(it.a);
+    glowAt(ctx, sprites, 'dapi', 0, 0, L * 0.3, 0.4);
+    const W = L * 0.5;
+    for (let i = 0; i < 4; i++) {
+      glowAt(ctx, sprites, 'gfp', L * (0.28 - i * 0.2), W * 0.06, L * 0.075, 0.28);
+    }
+    if (it.rest > 0) glowAt(ctx, sprites, 'tritc', -L * 0.3, 0, L * 0.16, 0.25);
+    ctx.restore();
+  },
+
+  stentor(ctx, it, x, y, scale, t, sprites) {
+    const L = it.size * scale;
+    if (L < 12) return;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(it.a);
+    for (let i = 0; i < 7; i++) {
+      glowAt(ctx, sprites, 'dapi', -L * 0.28 + i * L * 0.1, 0, L * 0.045, 0.4);
+    }
+    for (let i = 0; i < Math.min(5, it.food ?? 0); i++) {
+      glowAt(ctx, sprites, 'gfp', L * (0.1 + i * 0.055), Math.sin(i * 2.1) * L * 0.1, L * 0.07, 0.3);
+    }
+    ctx.restore();
+  },
+
+  vorticella(ctx, it, x, y, scale, t, sprites) {
+    const L = it.size * scale;
+    if (L < 6) return;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(it.a);
+    glowAt(ctx, sprites, 'dapi', -it.stalk * scale * 0.5, 0, L * 0.16, 0.3);
+    glowAt(ctx, sprites, 'gfp', 0, 0, L * 0.4, 0.25);
+    ctx.restore();
+  },
+
+  volvox(ctx, it, x, y, scale, t, sprites) {
+    const R = (it.size * scale) / 2;
+    if (R < 5) return;
+    glowAt(ctx, sprites, 'gfp', x, y, R * 0.95, 0.3);
+    for (let i = 0; i < (it.daughters ?? 3); i++) {
+      const a = (i / (it.daughters ?? 3)) * TAU + it.roll * 0.5;
+      glowAt(ctx, sprites, 'dapi', x + Math.cos(a) * R * 0.35, y + Math.sin(a) * R * 0.35, R * 0.16, 0.32);
+    }
+  },
+
+  desmid(ctx, it, x, y, scale, t, sprites) {
+    const L = it.size * scale;
+    if (L < 5) return;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(it.a);
+    const R = L * 0.5;
+    glowAt(ctx, sprites, 'gfp', 0, -R * 0.35, R * 0.55, 0.34);
+    glowAt(ctx, sprites, 'gfp', 0, R * 0.35, R * 0.55, 0.34);
+    for (const s of it.spots) {
+      glowAt(ctx, sprites, 'tritc', s.x * L, s.y * L, Math.max(1.5, L * 0.05), 0.22);
     }
     ctx.restore();
   },

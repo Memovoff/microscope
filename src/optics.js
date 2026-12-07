@@ -56,6 +56,14 @@ uniform float excitation;
 uniform float bleach;
 uniform float time;
 uniform float aspect;
+uniform float condenser;
+uniform float dfLeak;
+uniform float kohlerX;
+uniform float kohlerY;
+uniform float fieldDia;
+uniform float psf;
+uniform float exposure;
+uniform float noise;
 
 float hash(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -76,8 +84,28 @@ vec4 blurV(sampler2D tex, vec2 uv) {
   return acc / wsum;
 }
 
+// A cheap Airy-like ring: two concentric rings around the sample point. This
+// replaces the infinitely sharp mip blur with a visible diffraction pattern
+// when the aperture is wide or the specimen is slightly out of focus.
+vec3 psfSample(sampler2D tex, vec2 uv, float radius) {
+  vec3 acc = texture(tex, uv).rgb * 0.5;
+  float total = 0.5;
+  for (int i = 0; i < 8; i++) {
+    float a = float(i) * 0.785398;
+    float w = (i % 2 == 0) ? 0.075 : 0.045;
+    acc += texture(tex, uv + vec2(cos(a), sin(a)) * texel * radius).rgb * w;
+    acc += texture(tex, uv + vec2(cos(a + 0.39), sin(a + 0.39)) * texel * radius * 1.9).rgb * w * 0.55;
+    total += w * 1.55;
+  }
+  return acc / total;
+}
+
 void main() {
   vec3 col;
+  vec2 kCenter = vec2(0.5) + vec2(kohlerX, kohlerY);
+  float fieldR = mix(0.16, 0.54, clamp(fieldDia, 0.0, 1.0));
+  float fieldMask = 1.0 - smoothstep(fieldR - 0.025, fieldR + 0.025, distance(vUv, kCenter));
+  float illum = 1.0 - 0.2 * length(vUv - kCenter);
 
   if (modality == 0) {
     // ---- bright field
@@ -100,23 +128,26 @@ void main() {
     vec3 halo = textureLod(tSharp, vUv, 2.2 + defocus * 2.5).rgb;
     base = mix(base, halo, spherical * 0.3);
 
+    float ringMix = smoothstep(0.8, 5.0, psf) * 0.3;
+    base = mix(base, psfSample(tSharp, vUv, psf), ringMix);
+
     col = vec3(1.0) + (base - vec3(1.0)) * contrast;
     col *= vec3(0.945, 0.972, 0.94);
-    // gentle uneven illumination across the field
-    float illum = 1.0 - 0.16 * length(vUv - vec2(0.48, 0.44));
-    col *= illum;
+    col *= illum * fieldMask;
   } else if (modality == 1) {
     // ---- dark field: only scattered light survives
     vec3 sharp = textureLod(tSharp, vUv, defocus * 3.2).rgb;
     float l = lum(sharp);
     float edge = length(vec2(dFdx(l), dFdy(l)));
     float body = smoothstep(0.56, 0.98, 1.0 - l);
-    float scatter = clamp(edge * 15.0, 0.0, 1.3) * (0.4 + 0.8 * aperture);
+    float scatter = clamp(edge * 15.0, 0.0, 1.3) * (0.35 + 0.8 * aperture);
     col = vec3(0.003, 0.007, 0.011);
     col += scatter * vec3(0.58, 0.86, 1.06);
     col += body * 0.16 * vec3(0.32, 0.66, 0.86);
     float spec = smoothstep(0.7, 0.94, l) * (1.0 - smoothstep(0.94, 1.0, l));
     col += spec * vec3(0.22, 0.45, 0.55) * 0.14;
+    col += dfLeak * vec3(0.30, 0.46, 0.52) * (0.55 + 0.45 * illum);
+    col *= fieldMask;
     col += (hash(vUv * 900.0 + time) - 0.5) * 0.006;
   } else if (modality == 2) {
     // ---- phase contrast: optical path differences become halos
@@ -127,6 +158,7 @@ void main() {
     col = vec3(0.575, 0.60, 0.572);
     col += hp * 4.4 * (0.75 + aperture * 0.6) * vec3(0.9, 1.0, 0.92);
     col += (wide - l) * 0.55;
+    col *= illum * fieldMask;
     col *= 0.96 + 0.04 * smoothstep(0.0, 0.8, 1.0 - length(vUv - 0.5));
   } else {
     // ---- epifluorescence
@@ -143,8 +175,13 @@ void main() {
            vec3(0.28, 0.48, 1.0) * wide.b * fluorFilter.b) * 0.55;
 
     fl *= 2.9 * excitation * bleach;
-    col = vec3(0.002, 0.004, 0.008) + fl;
+    col = vec3(0.002, 0.004, 0.008) + fl * exposure;
     col += vec3(0.006, 0.010, 0.016) * (0.4 + 0.6 * hash(vUv * 640.0));
+  }
+
+  if (modality != 3) {
+    col *= exposure;
+    col += (hash(vUv * vec2(1920.0, 1080.0) + time * 9.0) - 0.5) * noise;
   }
 
   // ---- eyepiece geometry
@@ -226,6 +263,14 @@ export class Optics {
         bleach: { value: 1 },
         time: { value: 0 },
         aspect: { value: 1 },
+        condenser: { value: 0.9 },
+        dfLeak: { value: 0 },
+        kohlerX: { value: 0 },
+        kohlerY: { value: 0 },
+        fieldDia: { value: 0.9 },
+        psf: { value: 1 },
+        exposure: { value: 1 },
+        noise: { value: 0.02 },
       },
       depthTest: false,
       depthWrite: false,
@@ -249,7 +294,8 @@ export class Optics {
     const { transTexture, fluorTexture } = this;
     if (!transTexture) return;
 
-    const sigma = 0.9 + 3.1 * Math.pow(1 - params.objective.na / 1.25, 1.15) + (1 - params.aperture) * 1.15;
+    const na = params.effectiveNa ?? params.objective.na;
+    const sigma = 0.9 + 3.1 * Math.pow(1 - na / 1.25, 1.15) + (1 - params.aperture) * 1.15;
 
     // horizontal blur: transmitted light
     blurMat.uniforms.tMap.value = transTexture;
@@ -271,7 +317,7 @@ export class Optics {
     u.tSharpF.value = fluorTexture;
     u.sigma.value = sigma;
     u.defocus.value = params.defocus;
-    u.na.value = params.objective.na;
+    u.na.value = na;
     u.lambda.value = params.wavelength;
     u.aperture.value = params.aperture;
     u.contrast.value = 1.18 + 0.72 * params.aperture;
@@ -282,6 +328,14 @@ export class Optics {
     u.excitation.value = params.excitation;
     u.bleach.value = params.bleach;
     u.time.value = params.time;
+    u.condenser.value = params.condenserNa ?? 0.9;
+    u.dfLeak.value = params.dfLeak ?? 0;
+    u.kohlerX.value = params.kohlerX ?? 0;
+    u.kohlerY.value = params.kohlerY ?? 0;
+    u.fieldDia.value = params.fieldDia ?? 0.9;
+    u.psf.value = params.psf ?? 1;
+    u.exposure.value = params.exposure ?? 1;
+    u.noise.value = params.noise ?? 0.02;
     const size = new THREE.Vector2();
     renderer.getSize(size);
     u.aspect.value = size.x / Math.max(1, size.y);
