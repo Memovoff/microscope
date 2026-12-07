@@ -44,11 +44,11 @@ export class Bench {
     this.scene.background = new THREE.Color(0x05080c);
     this.scene.fog = new THREE.Fog(0x05080c, 13, 26);
 
-    this.camera = new THREE.PerspectiveCamera(38, 1, 0.1, 80);
-    this.camera.position.set(6.2, 3.9, 7.3);
+    this.camera = new THREE.PerspectiveCamera(46, 1, 0.1, 80);
+    this.camera.position.set(5.9, 4.2, 8.0);
 
     this.controls = new OrbitControls(this.camera, renderer.domElement);
-    this.controls.target.set(0, 0.5, 0);
+    this.controls.target.set(0.45, 0.55, 0);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.06;
     this.controls.enablePan = false;
@@ -664,8 +664,8 @@ export class Bench {
         lamp: [-4.02, AXIS_Y + 0.95, 0],
         condenser: [-2.7, AXIS_Y + 0.95, 0],
         stage: [-0.9 + this.params.focus * 0.012, AXIS_Y + 1.15, 0],
-        objective: [1.15, AXIS_Y + 0.75, 0],
-        eyepiece: [2.82, AXIS_Y + 1.08, 0],
+        objective: [1.15, AXIS_Y + 0.78, 0],
+        eyepiece: [3.94, AXIS_Y + 1.05, 0],
       };
       for (const [id, el] of Object.entries(this.labels)) {
         const p = positions[id];
