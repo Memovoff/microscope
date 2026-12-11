@@ -15,17 +15,20 @@ out vec4 fragColor;
 uniform sampler2D tMap;
 uniform vec2 texel;
 uniform vec2 dir;
-uniform float sigma;
+// Symmetric Gaussian taps, precomputed on the CPU once per frame. Doing the
+// exp() here would cost one transcendental per pixel per tap, which is the
+// single most expensive thing in the whole eyepiece pass.
+uniform float weights[10];
 
 void main() {
-  float s = clamp(sigma, 0.55, 6.0);
-  vec4 acc = vec4(0.0);
-  float wsum = 0.0;
-  for (int i = -9; i <= 9; i++) {
+  vec4 acc = texture(tMap, vUv) * weights[0];
+  float wsum = weights[0];
+  for (int i = 1; i <= 9; i++) {
     float x = float(i);
-    float w = exp(-(x * x) / (2.0 * s * s));
+    float w = weights[i];
     acc += texture(tMap, vUv + dir * texel * x) * w;
-    wsum += w;
+    acc += texture(tMap, vUv - dir * texel * x) * w;
+    wsum += w * 2.0;
   }
   fragColor = acc / wsum;
 }
@@ -84,18 +87,17 @@ vec4 blurV(sampler2D tex, vec2 uv) {
   return acc / wsum;
 }
 
-// A cheap Airy-like ring: two concentric rings around the sample point. This
-// replaces the infinitely sharp mip blur with a visible diffraction pattern
-// when the aperture is wide or the specimen is slightly out of focus.
+// A cheap Airy-like ring around the sample point. This replaces the infinitely
+// sharp mip blur with a visible diffraction pattern when the aperture is wide
+// or the specimen is slightly out of focus. Eight taps are enough: the ring is
+// already a blur, and every extra tap costs another full-screen fetch.
 vec3 psfSample(sampler2D tex, vec2 uv, float radius) {
-  vec3 acc = texture(tex, uv).rgb * 0.5;
-  float total = 0.5;
+  vec3 acc = texture(tex, uv).rgb * 0.55;
+  float total = 0.55;
   for (int i = 0; i < 8; i++) {
     float a = float(i) * 0.785398;
-    float w = (i % 2 == 0) ? 0.075 : 0.045;
-    acc += texture(tex, uv + vec2(cos(a), sin(a)) * texel * radius).rgb * w;
-    acc += texture(tex, uv + vec2(cos(a + 0.39), sin(a + 0.39)) * texel * radius * 1.9).rgb * w * 0.55;
-    total += w * 1.55;
+    acc += texture(tex, uv + vec2(cos(a), sin(a)) * texel * radius).rgb * 0.056;
+    total += 0.056;
   }
   return acc / total;
 }
@@ -210,14 +212,17 @@ export class Optics {
   constructor(renderer, size = 1024) {
     this.renderer = renderer;
     this.size = size;
-    this.rtTrans = new THREE.WebGLRenderTarget(size, size, {
+    // The horizontal blur is a blur: sampling it at half resolution is
+    // invisible, and it cuts that pass's fill rate by four.
+    const blurSize = Math.max(2, Math.round(size / 2));
+    this.rtTrans = new THREE.WebGLRenderTarget(blurSize, blurSize, {
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       depthBuffer: false,
       stencilBuffer: false,
       colorSpace: THREE.NoColorSpace,
     });
-    this.rtFluor = new THREE.WebGLRenderTarget(size, size, {
+    this.rtFluor = new THREE.WebGLRenderTarget(blurSize, blurSize, {
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       depthBuffer: false,
@@ -225,6 +230,7 @@ export class Optics {
       colorSpace: THREE.NoColorSpace,
     });
 
+    this.weights = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     this.blurMat = new THREE.ShaderMaterial({
       glslVersion: THREE.GLSL3,
       vertexShader: BASE_VERT,
@@ -233,7 +239,7 @@ export class Optics {
         tMap: { value: null },
         texel: { value: new THREE.Vector2(1 / size, 1 / size) },
         dir: { value: new THREE.Vector2(1, 0) },
-        sigma: { value: 1 },
+        weights: { value: this.weights },
       },
       depthTest: false,
       depthWrite: false,
@@ -296,20 +302,25 @@ export class Optics {
 
     const na = params.effectiveNa ?? params.objective.na;
     const sigma = 0.9 + 3.1 * Math.pow(1 - na / 1.25, 1.15) + (1 - params.aperture) * 1.15;
+    const s = Math.min(6, Math.max(0.55, sigma));
+    const w = this.weights;
+    for (let i = 0; i < 10; i++) w[i] = Math.exp(-(i * i) / (2 * s * s));
 
     // horizontal blur: transmitted light
     blurMat.uniforms.tMap.value = transTexture;
-    blurMat.uniforms.sigma.value = sigma;
     blurMat.uniforms.dir.value.set(1, 0);
     this.quad.material = blurMat;
     renderer.setRenderTarget(this.rtTrans);
     renderer.render(this.scene, this.camera);
 
-    // horizontal blur: fluorescence
-    blurMat.uniforms.tMap.value = fluorTexture;
-    this.quad.material = blurMat;
-    renderer.setRenderTarget(this.rtFluor);
-    renderer.render(this.scene, this.camera);
+    // horizontal blur: fluorescence. Only the epifluorescence mode reads this
+    // target, so the other three modes skip a full-screen pass.
+    if (params.modality === 3) {
+      blurMat.uniforms.tMap.value = fluorTexture;
+      this.quad.material = blurMat;
+      renderer.setRenderTarget(this.rtFluor);
+      renderer.render(this.scene, this.camera);
+    }
 
     // vertical blur + optical composition
     const u = finalMat.uniforms;

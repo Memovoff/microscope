@@ -46,6 +46,7 @@ export class Specimen {
     this.time = 0;
     this.items = [];
     this.motes = [];
+    this._bgKey = null;
     this.spawn();
   }
 
@@ -595,71 +596,33 @@ export class Specimen {
     const sx = (x) => (x - view.cx) * scale + size / 2;
     const sy = (y) => (y - view.cy) * scale + size / 2;
     const t = this.time;
-    const palette = this.profile.palette;
 
     transCtx.setTransform(1, 0, 0, 1, 0, 0);
     transCtx.globalAlpha = 1;
     transCtx.globalCompositeOperation = 'source-over';
     transCtx.filter = 'none';
 
-    // Water background. The optics shader adds the final illumination falloff.
-    const bg = transCtx.createRadialGradient(
-      size * 0.5,
-      size * 0.42,
-      size * 0.05,
-      size * 0.5,
-      size * 0.5,
-      size * 0.72,
-    );
-    bg.addColorStop(0, palette.water[0]);
-    bg.addColorStop(0.55, palette.water[1]);
-    bg.addColorStop(1, palette.water[2]);
-    transCtx.fillStyle = bg;
-    transCtx.fillRect(0, 0, size, size);
+    // Water, flocs and motes only change when the stage moves, so they are
+    // cached: regenerating dozens of radial gradients every frame is pure
+    // heat next to the moving organisms.
+    transCtx.drawImage(this.backgroundLayer(size, view), 0, 0);
 
-    // Soft organic flocs give each sample its own texture.
-    for (const f of this.flocs) {
-      const fx = sx(f.x);
-      const fy = sy(f.y);
-      const fr = Math.max(2, f.r * scale * 1.2);
-      if (fx < -fr || fy < -fr || fx > size + fr || fy > size + fr) continue;
-      const g = transCtx.createRadialGradient(fx, fy, 0, fx, fy, fr);
-      const [r, gg, b] = palette.floc;
-      g.addColorStop(0, `rgba(${r},${gg},${b},0.09)`);
-      g.addColorStop(1, `rgba(${r},${gg},${b},0)`);
-      transCtx.fillStyle = g;
-      transCtx.beginPath();
-      transCtx.arc(fx, fy, fr, 0, TAU);
-      transCtx.fill();
+    // Fluorophore field. Only the fluorescence mode samples it, so in the
+    // other three modes the whole layer is skipped.
+    const fluor = view.fluor !== false;
+    if (fluor) {
+      fluorCtx.setTransform(1, 0, 0, 1, 0, 0);
+      fluorCtx.globalCompositeOperation = 'source-over';
+      fluorCtx.filter = 'none';
+      fluorCtx.fillStyle = '#000';
+      fluorCtx.fillRect(0, 0, size, size);
+      const haze = fluorCtx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size * 0.55);
+      haze.addColorStop(0, 'rgba(20,40,60,0.12)');
+      haze.addColorStop(1, 'rgba(0,0,0,0)');
+      fluorCtx.fillStyle = haze;
+      fluorCtx.fillRect(0, 0, size, size);
+      fluorCtx.globalCompositeOperation = 'lighter';
     }
-
-    for (const m of this.motes) {
-      const mx = sx(m.x);
-      const my = sy(m.y);
-      const mr = m.r * scale;
-      if (mx < -mr || my < -mr || mx > size + mr || my > size + mr) continue;
-      const [r, gg, b] = palette.mote;
-      const g = transCtx.createRadialGradient(mx, my, 0, mx, my, mr);
-      g.addColorStop(0, `rgba(${r},${gg},${b},${m.a})`);
-      g.addColorStop(1, `rgba(${r},${gg},${b},0)`);
-      transCtx.fillStyle = g;
-      transCtx.beginPath();
-      transCtx.arc(mx, my, mr, 0, TAU);
-      transCtx.fill();
-    }
-
-    // Fluorophore field
-    fluorCtx.setTransform(1, 0, 0, 1, 0, 0);
-    fluorCtx.globalCompositeOperation = 'source-over';
-    fluorCtx.filter = 'none';
-    fluorCtx.fillStyle = '#000';
-    fluorCtx.fillRect(0, 0, size, size);
-    const haze = fluorCtx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size * 0.55);
-    haze.addColorStop(0, 'rgba(20,40,60,0.12)');
-    haze.addColorStop(1, 'rgba(0,0,0,0)');
-    fluorCtx.fillStyle = haze;
-    fluorCtx.fillRect(0, 0, size, size);
-    fluorCtx.globalCompositeOperation = 'lighter';
 
     const order = [
       'bubble',
@@ -682,6 +645,9 @@ export class Specimen {
     // Depth of field is drawn as a small stack of bands. Everything close to
     // the focal plane stays sharp; the rest is blurred before the shader ever
     // sees it, so scrolling the focus wheel moves through the wet mount.
+    // The blur must be applied to a composed band, never to every organism:
+    // a filtered path draw costs hundreds of times more than one filtered
+    // composite per band.
     const plane = Number.isFinite(view.plane) ? view.plane : 0;
     const depthBlur = Number.isFinite(view.depthBlur) ? view.depthBlur : 1;
     const bandFor = (it) => {
@@ -700,19 +666,46 @@ export class Specimen {
       buckets[bandFor(it)].push({ it, px, py });
     }
 
+    const bandT = this.bandBuffer(size, '_bandT');
+    const bandF = fluor ? this.bandBuffer(size, '_bandF') : null;
+
     for (let band = 0; band < buckets.length; band++) {
       if (!buckets[band].length) continue;
       const blur = blurPx[band] * depthBlur;
-      const filter = blur > 0.25 ? `blur(${blur.toFixed(1)}px)` : 'none';
-      transCtx.filter = filter;
-      fluorCtx.filter = filter;
-      for (const { it, px, py } of buckets[band]) {
-        drawTrans[it.type](transCtx, it, px, py, scale, t);
-        drawFluor[it.type](fluorCtx, it, px, py, scale, t, this.glow);
+      if (blur <= 0.25) {
+        for (const { it, px, py } of buckets[band]) {
+          drawTrans[it.type](transCtx, it, px, py, scale, t);
+          if (fluor) drawFluor[it.type](fluorCtx, it, px, py, scale, t, this.glow);
+        }
+        continue;
       }
+      const filter = `blur(${blur.toFixed(1)}px)`;
+
+      bandT.ctx.setTransform(1, 0, 0, 1, 0, 0);
+      bandT.ctx.globalCompositeOperation = 'source-over';
+      bandT.ctx.filter = 'none';
+      bandT.ctx.clearRect(0, 0, size, size);
+      for (const { it, px, py } of buckets[band]) {
+        drawTrans[it.type](bandT.ctx, it, px, py, scale, t);
+      }
+      transCtx.save();
+      transCtx.filter = filter;
+      transCtx.drawImage(bandT.canvas, 0, 0);
+      transCtx.restore();
+
+      if (!fluor) continue;
+      bandF.ctx.setTransform(1, 0, 0, 1, 0, 0);
+      bandF.ctx.globalCompositeOperation = 'source-over';
+      bandF.ctx.filter = 'none';
+      bandF.ctx.clearRect(0, 0, size, size);
+      for (const { it, px, py } of buckets[band]) {
+        drawFluor[it.type](bandF.ctx, it, px, py, scale, t, this.glow);
+      }
+      fluorCtx.save();
+      fluorCtx.filter = filter;
+      fluorCtx.drawImage(bandF.canvas, 0, 0);
+      fluorCtx.restore();
     }
-    transCtx.filter = 'none';
-    fluorCtx.filter = 'none';
 
     if (Array.isArray(view.stainTint)) {
       const [r, g, b] = view.stainTint;
@@ -722,7 +715,84 @@ export class Specimen {
       transCtx.globalCompositeOperation = 'source-over';
     }
 
-    fluorCtx.globalCompositeOperation = 'source-over';
+    if (fluor) fluorCtx.globalCompositeOperation = 'source-over';
+  }
+
+  backgroundLayer(size, view) {
+    const key = `${view.fov.toFixed(5)}|${view.cx.toFixed(5)}|${view.cy.toFixed(5)}|${this.profile.id}|${size}`;
+    if (this._bgKey === key && this._bg && this._bg.canvas.width === size) {
+      return this._bg.canvas;
+    }
+    if (!this._bg || this._bg.canvas.width !== size) {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = size;
+      this._bg = { canvas, ctx: canvas.getContext('2d') };
+    }
+    const ctx = this._bg.ctx;
+    const palette = this.profile.palette;
+    const scale = size / view.fov;
+    const sx = (x) => (x - view.cx) * scale + size / 2;
+    const sy = (y) => (y - view.cy) * scale + size / 2;
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.clearRect(0, 0, size, size);
+
+    // Water background. The optics shader adds the final illumination falloff.
+    const bg = ctx.createRadialGradient(size * 0.5, size * 0.42, size * 0.05, size * 0.5, size * 0.5, size * 0.72);
+    bg.addColorStop(0, palette.water[0]);
+    bg.addColorStop(0.55, palette.water[1]);
+    bg.addColorStop(1, palette.water[2]);
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, size, size);
+
+    // Soft organic flocs give each sample its own texture.
+    for (const f of this.flocs) {
+      const fx = sx(f.x);
+      const fy = sy(f.y);
+      const fr = Math.max(2, f.r * scale * 1.2);
+      if (fx < -fr || fy < -fr || fx > size + fr || fy > size + fr) continue;
+      const g = ctx.createRadialGradient(fx, fy, 0, fx, fy, fr);
+      const [r, gg, b] = palette.floc;
+      g.addColorStop(0, `rgba(${r},${gg},${b},0.09)`);
+      g.addColorStop(1, `rgba(${r},${gg},${b},0)`);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(fx, fy, fr, 0, TAU);
+      ctx.fill();
+    }
+
+    for (const m of this.motes) {
+      const mx = sx(m.x);
+      const my = sy(m.y);
+      const mr = m.r * scale;
+      if (mx < -mr || my < -mr || mx > size + mr || my > size + mr) continue;
+      const [r, gg, b] = palette.mote;
+      const g = ctx.createRadialGradient(mx, my, 0, mx, my, mr);
+      g.addColorStop(0, `rgba(${r},${gg},${b},${m.a})`);
+      g.addColorStop(1, `rgba(${r},${gg},${b},0)`);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(mx, my, mr, 0, TAU);
+      ctx.fill();
+    }
+
+    this._bgKey = key;
+    return this._bg.canvas;
+  }
+
+  bandBuffer(size, key) {
+    let buffer = this[key];
+    if (!buffer || buffer.canvas.width !== size) {
+      const canvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+      if (!canvas) return null;
+      canvas.width = size;
+      canvas.height = size;
+      buffer = { canvas, ctx: canvas.getContext('2d') };
+      this[key] = buffer;
+    }
+    return buffer;
   }
 }
 
@@ -1561,6 +1631,15 @@ const drawTrans = {
       ctx.fillRect(x, y, 1, 1);
       return;
     }
+    // Below a few pixels a stroked ellipse is indistinguishable from a dot but
+    // costs several times as much. Hundreds of bacteria are this small.
+    if (L < 3.2) {
+      ctx.fillStyle = 'rgba(120,166,116,0.48)';
+      ctx.beginPath();
+      ctx.arc(x, y, Math.max(0.7, L * 0.5), 0, TAU);
+      ctx.fill();
+      return;
+    }
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(it.angle + (it.rod ? 0 : Math.PI / 2));
@@ -1814,7 +1893,8 @@ const drawFluor = {
     const L = it.size * scale;
     if (L < 1.2) return;
     glowAt(ctx, sprites, 'gfp', x, y, Math.max(3.2, L * 2.4), 0.55);
-    glowAt(ctx, sprites, 'dapi', x, y, Math.max(1.6, L * 1.1), 0.3);
+    // The inner DAPI dot is invisible until the cell is a few pixels wide.
+    if (L > 4) glowAt(ctx, sprites, 'dapi', x, y, Math.max(1.6, L * 1.1), 0.3);
   },
 
   fiber() {},

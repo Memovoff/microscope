@@ -111,13 +111,17 @@ const toastEl = $('toast');
 
 const renderer = new THREE.WebGLRenderer({
   canvas,
-  antialias: true,
+  // The eyepiece is a single full-screen quad, so MSAA cannot help the optics
+  // and only costs a multisampled buffer. Snapshots render on demand instead
+  // of keeping a copy of every frame, which is also cheaper.
+  antialias: false,
   alpha: false,
   powerPreference: 'high-performance',
-  preserveDrawingBuffer: true,
+  preserveDrawingBuffer: false,
 });
-const DPR = Math.min(window.devicePixelRatio || 1, 1.6);
-renderer.setPixelRatio(DPR);
+const MAX_SCALE = Math.min(window.devicePixelRatio || 1, 1.5);
+let renderScale = MAX_SCALE;
+renderer.setPixelRatio(renderScale);
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
@@ -172,16 +176,18 @@ function planeMm(focus = state.focus) {
 
 function drawSpecimen() {
   const params = buildParams();
-  sim.draw(transCtx, fluorCtx, {
+  const fluor = state.modality === 'fl';
+  sim.draw(transCtx, fluor ? fluorCtx : null, {
     cx: state.pan.x,
     cy: state.pan.y,
     fov: params.objective.fov,
     plane: params.plane,
     depthBlur: params.depthBlur,
     stainTint: params.stainTint,
+    fluor,
   });
   transTexture.needsUpdate = true;
-  fluorTexture.needsUpdate = true;
+  if (fluor) fluorTexture.needsUpdate = true;
   specimenDirty = false;
 }
 
@@ -207,7 +213,7 @@ bench.onHover = (id) => {
 };
 
 const composer = new EffectComposer(renderer);
-composer.setPixelRatio(DPR);
+composer.setPixelRatio(renderScale);
 composer.addPass(new RenderPass(bench.scene, bench.camera));
 const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.62, 0.55, 0.72);
 composer.addPass(bloom);
@@ -1444,12 +1450,44 @@ let saveClock = 0;
 let taskClock = 0;
 let fpsSmooth = 60;
 let lastFrameMs = 16;
+let qualityClock = 0;
+let qualityStable = 0;
+
+function setRenderScale(next) {
+  const value = clamp(next, 0.65, MAX_SCALE);
+  if (Math.abs(value - renderScale) < 0.01) return;
+  renderScale = value;
+  renderer.setPixelRatio(renderScale);
+  composer.setPixelRatio(renderScale);
+  renderDirty = true;
+}
+
+function updateQuality(dt) {
+  qualityClock += dt;
+  if (qualityClock < 1.5) return;
+  qualityClock = 0;
+  // Very slow machines get a smaller drawing buffer instead of a slideshow.
+  // The eyepiece is an optical image, so soft pixels are cheaper to hide than
+  // dropped frames are.
+  if (fpsSmooth < 45) {
+    qualityStable = 0;
+    setRenderScale(renderScale - 0.2);
+  } else if (fpsSmooth > 57) {
+    qualityStable += 1;
+    if (qualityStable > 2) {
+      qualityStable = 0;
+      setRenderScale(renderScale + 0.1);
+    }
+  } else {
+    qualityStable = 0;
+  }
+}
 
 function updatePerf(dt) {
   const el = $('perf');
   if (el.hidden) return;
   const info = renderer.info.render;
-  el.textContent = `${fpsSmooth.toFixed(0)} FPS · ${(dt * 1000).toFixed(1)} ms · ${info.calls} draw · ${sim.items.length} агентов · ${objectiveById(state.objectiveId).label}`;
+  el.textContent = `${fpsSmooth.toFixed(0)} FPS · ${(dt * 1000).toFixed(1)} ms · ${info.calls} draw · ${sim.items.length} агентов · ${objectiveById(state.objectiveId).label} · ${renderScale.toFixed(2)}×`;
 }
 
 function frame(now) {
@@ -1524,6 +1562,7 @@ function frame(now) {
     perfClock = 0;
     updatePerf(lastFrameMs / 1000);
   }
+  if (!state.paused) updateQuality(dt);
 
   saveClock += dt;
   if (saveClock > 15) {
